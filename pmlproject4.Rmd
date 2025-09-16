@@ -1,0 +1,94 @@
+---
+title: "pmlproject4"
+author: "Sara AlYafei"
+date: "2025-09-15"
+output: html_document
+---
+**Introduction**
+
+This project predicts how subjects performed barbell lifts based on accelerometer data from multiple sensors. The goal is to use machine learning to classify the classe variable (A–E) accurately.
+
+# Load Libraries and Data
+```{r}
+library(caret)
+library(randomForest)
+library(dplyr)
+library(lubridate)
+library(e1071)
+library(doParallel)
+set.seed(123)
+
+train_raw <- read.csv("pml-training.csv", na.strings = c("NA","#DIV/0!",""))
+test_raw  <- read.csv("pml-testing.csv", na.strings = c("NA","#DIV/0!",""))
+```
+# Data Cleaning
+# Drop columns with >95% NA
+```{r}
+na_pct <- sapply(train_raw, function(x) mean(is.na(x)))
+keep_cols <- names(na_pct[na_pct < 0.95])
+train2 <- train_raw[, keep_cols]
+test2  <- test_raw[, intersect(keep_cols, names(test_raw))]
+
+# Drop identifier/time columns
+bad <- c("X","user_name","raw_timestamp_part_1","raw_timestamp_part_2","cvtd_timestamp","new_window")
+train2 <- train2[, !(names(train2) %in% bad)]
+test2  <- test2[, !(names(test2) %in% bad)]
+
+# Outcome as factor
+train2$classe <- as.factor(train2$classe)
+
+# Near-zero variance predictors
+nzv <- nearZeroVar(train2)
+train3 <- if(length(nzv)>0) train2[,-nzv] else train2
+test3  <- if(length(nzv)>0) test2[,-nzv] else test2
+
+# Drop predictors with any NA
+cols_with_na <- names(which(sapply(train3, function(x) any(is.na(x)))))
+train4 <- train3[, !names(train3) %in% cols_with_na]
+predictors <- setdiff(names(train4), "classe")
+test4 <- test3[, predictors]
+
+# Remove highly correlated numeric predictors
+numNames <- names(train4)[sapply(train4, is.numeric)]
+if(length(numNames) > 1){
+  descrCor <- cor(train4[, numNames])
+  highCorr <- findCorrelation(descrCor, cutoff = 0.9)
+  dropNum <- numNames[highCorr]
+  train_final <- if(length(dropNum)>0) train4[, !names(train4) %in% dropNum] else train4
+  test_final  <- if(length(dropNum)>0) test4[, !names(test4) %in% dropNum] else test4
+} else {
+  train_final <- train4
+  test_final <- test4
+}
+```
+# Model Training
+```{r}
+cl <- makePSOCKcluster(detectCores() - 1)
+registerDoParallel(cl)
+
+fitControl <- trainControl(method = "repeatedcv", number = 5, repeats = 1)
+final_rf <- train(classe ~ ., data = train_final, method = "rf",
+                  trControl = fitControl, ntree = 50)
+
+stopCluster(cl)
+registerDoSEQ()
+```
+# Predictions on Test Data
+```{r}
+predictions <- predict(final_rf, test_final)
+predictions
+
+# Write 20 Coursera submission files
+pml_write_files <- function(x){
+  for(i in 1:length(x)){
+    fname <- paste0("problem_id_", i, ".txt")
+    write.table(x[i], file=fname, quote=FALSE, row.names=FALSE, col.names=FALSE)
+  }
+}
+pml_write_files(as.character(predictions))
+```
+**Conclusion**
+
+The random forest model was trained on cleaned accelerometer data and achieved high accuracy on cross-validation. It was used to predict the outcomes for the 20 test cases, which were saved as individual text files for submission.
+
+
